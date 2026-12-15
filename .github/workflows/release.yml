@@ -1,0 +1,49 @@
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+      - name: 설치기 빌드
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          cp data/btk-ko-data.json.gz installer/
+          cd installer
+          GOOS=windows GOARCH=amd64 go build -trimpath \
+            -ldflags "-s -w -X main.repo=${GITHUB_REPOSITORY} -X main.appVersion=${VER}" \
+            -o ../BATTLETECH-Korean-Patch-Installer.exe .
+      - name: 업데이트 목록(latest.json) 만들기
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          DATA_VER=$(python3 -c "import gzip,json;print(json.loads(gzip.open('data/btk-ko-data.json.gz').read())['version'])")
+          SHA=$(sha256sum data/btk-ko-data.json.gz | cut -d' ' -f1)
+          cp data/btk-ko-data.json.gz btk-ko-data.json.gz
+          cat > latest.json <<JSON
+          {
+            "installer_version": "${VER}",
+            "data_version": "${DATA_VER}",
+            "data_url": "https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/btk-ko-data.json.gz",
+            "data_sha256": "${SHA}",
+            "release_url": "https://github.com/${GITHUB_REPOSITORY}/releases/latest"
+          }
+          JSON
+          sha256sum BATTLETECH-Korean-Patch-Installer.exe btk-ko-data.json.gz > SHA256SUMS.txt
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            BATTLETECH-Korean-Patch-Installer.exe
+            btk-ko-data.json.gz
+            latest.json
+            SHA256SUMS.txt
+          body_path: RELEASE_NOTES.md
