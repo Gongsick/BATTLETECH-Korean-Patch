@@ -1,8 +1,11 @@
 name: release
 
+# VERSION 파일의 버전으로 릴리스를 만든다. 같은 버전 릴리스가 이미 있으면 건너뛴다.
 on:
   push:
-    tags: ['v*']
+    branches: [main]
+    paths: ['VERSION']
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -12,20 +15,33 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: 버전 확인
+        id: ver
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VER=$(tr -d ' \r\n' < VERSION)
+          echo "ver=$VER" >> "$GITHUB_OUTPUT"
+          if gh release view "v$VER" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-go@v5
+        if: steps.ver.outputs.skip != 'true'
         with:
           go-version: '1.24'
       - name: 설치기 빌드
+        if: steps.ver.outputs.skip != 'true'
         run: |
-          VER="${GITHUB_REF_NAME#v}"
+          VER="${{ steps.ver.outputs.ver }}"
           cp data/btk-ko-data.json.gz installer/
           cd installer
           GOOS=windows GOARCH=amd64 go build -trimpath \
             -ldflags "-s -w -X main.repo=${GITHUB_REPOSITORY} -X main.appVersion=${VER}" \
             -o ../BATTLETECH-Korean-Patch-Installer.exe .
       - name: 업데이트 목록(latest.json) 만들기
+        if: steps.ver.outputs.skip != 'true'
         run: |
-          VER="${GITHUB_REF_NAME#v}"
+          VER="${{ steps.ver.outputs.ver }}"
           DATA_VER=$(python3 -c "import gzip,json;print(json.loads(gzip.open('data/btk-ko-data.json.gz').read())['version'])")
           SHA=$(sha256sum data/btk-ko-data.json.gz | cut -d' ' -f1)
           cp data/btk-ko-data.json.gz btk-ko-data.json.gz
@@ -33,14 +49,18 @@ jobs:
           {
             "installer_version": "${VER}",
             "data_version": "${DATA_VER}",
-            "data_url": "https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/btk-ko-data.json.gz",
+            "data_url": "https://github.com/${GITHUB_REPOSITORY}/releases/download/v${VER}/btk-ko-data.json.gz",
             "data_sha256": "${SHA}",
             "release_url": "https://github.com/${GITHUB_REPOSITORY}/releases/latest"
           }
           JSON
           sha256sum BATTLETECH-Korean-Patch-Installer.exe btk-ko-data.json.gz > SHA256SUMS.txt
       - uses: softprops/action-gh-release@v2
+        if: steps.ver.outputs.skip != 'true'
         with:
+          tag_name: v${{ steps.ver.outputs.ver }}
+          name: BATTLETECH 한글패치 ${{ steps.ver.outputs.ver }}
+          target_commitish: ${{ github.sha }}
           files: |
             BATTLETECH-Korean-Patch-Installer.exe
             btk-ko-data.json.gz
